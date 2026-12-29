@@ -42,6 +42,22 @@ header.app-header h1 {
   gap: 16px;
 }
 
+.header-right button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+.export-nav-btn {
+  background: var(--ok);
+  color: #06240f;
+}
+
+.export-nav-btn:hover {
+  background: #27b765;
+}
+
 .status {
   display: flex;
   align-items: center;
@@ -227,6 +243,45 @@ main {
   margin: 0 0 6px;
   font-size: 14px;
   color: #333;
+}
+
+.chart-history-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+
+.chart-history-controls .field {
+  color: #5f6b78;
+}
+
+.chart-history-controls .field input {
+  min-width: 190px;
+  border-color: #cbd3dc;
+  background: #fff;
+  color: #263544;
+}
+
+.chart-history-controls button {
+  padding: 7px 10px;
+}
+
+.chart-history-controls .history-live {
+  border-color: #8b98a5;
+  color: #45515c;
+}
+
+.history-status {
+  flex-basis: 100%;
+  min-height: 15px;
+  color: #5f6b78;
+  font-size: 11px;
+}
+
+.history-status.error {
+  color: #b42318;
 }
 
 .chart-card canvas {

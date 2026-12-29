@@ -1,10 +1,12 @@
-const { app, BrowserWindow, ipcMain, dialog } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, safeStorage } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
 const ModbusRTU = require("modbus-serial");
 const { SerialPort } = require("serialport");
 const ExcelJS = require("exceljs");
+const DatabaseManager = require("./database/databaseManager");
+const { safeDatabaseError } = require("./database/databaseConfig");
 
 // Config/logs live in the per-user data folder (writable even when the app
 // is packaged read-only), not next to the app's own files.
@@ -12,6 +14,7 @@ const DATA_DIR = app.getPath("userData");
 const SENSORS_FILE = path.join(DATA_DIR, "sensors.json");
 const SETTINGS_FILE = path.join(DATA_DIR, "settings.json");
 const ADMIN_AUTH_FILE = path.join(DATA_DIR, "admin-auth.json");
+const DATABASE_CONFIG_FILE = path.join(DATA_DIR, "database-config.json");
 const LOG_DIR = path.join(DATA_DIR, "logs");
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 if (!fs.existsSync(LOG_DIR)) fs.mkdirSync(LOG_DIR, { recursive: true });
@@ -27,7 +30,13 @@ seedFromBundledDefault(SETTINGS_FILE, "settings.json");
 
 let mainWindow = null; // the dashboard window
 let adminWindow = null;
+let exportWindow = null;
 let windows = [];
+const databaseManager = new DatabaseManager({
+  configPath: DATABASE_CONFIG_FILE,
+  safeStorage,
+  onStatus: (status) => send("database-status-updated", status),
+});
 let client = new ModbusRTU();
 let sensors = loadJson(SENSORS_FILE, []);
 let settings = loadJson(SETTINGS_FILE, {
@@ -156,6 +165,7 @@ async function pollSensors() {
     }
   }
   const timestamp = Date.now();
+  const readings = [];
   for (const sensor of sensors) {
     try {
       client.setID(sensor.slaveId);
@@ -166,11 +176,13 @@ async function pollSensors() {
       const raw = result.data[0];
       const value = raw / sensor.scale;
       appendLog(sensor.id, timestamp, value);
+      readings.push({ sensorId: sensor.id, timestamp, value });
       send("sensor-data", { id: sensor.id, value, timestamp, error: null });
     } catch (err) {
       send("sensor-data", { id: sensor.id, value: null, timestamp, error: err.message });
     }
   }
+  databaseManager.logReadingsBatch(readings);
   polling = false;
 }
 
@@ -208,8 +220,30 @@ function createAdminWindow() {
   adminWindow.loadFile(path.join(__dirname, "renderer", "admin.html"));
 }
 
+function createExportWindow() {
+  if (exportWindow && !exportWindow.isDestroyed()) {
+    exportWindow.focus();
+    return;
+  }
+  exportWindow = new BrowserWindow({
+    width: 980,
+    height: 760,
+    backgroundColor: "#0d1b2a",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  registerWindow(exportWindow);
+  exportWindow.loadFile(path.join(__dirname, "renderer", "export.html"));
+}
+
 app.whenReady().then(async () => {
   createWindow();
+  databaseManager.start().catch((error) => {
+    console.error("Database startup failed:", safeDatabaseError(error));
+  });
   await connectModbus();
   restartPolling();
 
@@ -225,7 +259,12 @@ app.on("window-all-closed", () => {
   } catch {
     // ignore
   }
-  if (process.platform !== "darwin") app.quit();
+  if (process.platform !== "darwin") {
+    databaseManager.shutdown().then(() => app.quit()).catch((error) => {
+      console.error("Database shutdown failed:", safeDatabaseError(error));
+      app.quit();
+    });
+  }
 });
 
 // ---- IPC ----
@@ -247,6 +286,40 @@ ipcMain.handle("list-ports", async () => {
 
 ipcMain.handle("open-admin-window", () => {
   createAdminWindow();
+});
+
+ipcMain.handle("open-export-window", () => {
+  createExportWindow();
+});
+
+ipcMain.handle("database-get-config-status", (_event, { token }) => {
+  if (!requireAuth(token)) return { ok: false, error: "Unauthorized" };
+  return { ok: true, ...databaseManager.getConfigStatus() };
+});
+
+ipcMain.handle("database-test-connection", (_event, { token, config }) => {
+  if (!requireAuth(token)) return { ok: false, error: "Unauthorized" };
+  return databaseManager.testConnection(config);
+});
+
+ipcMain.handle("database-connect", (_event, { token, config }) => {
+  if (!requireAuth(token)) return { ok: false, error: "Unauthorized" };
+  return databaseManager.connect(config);
+});
+
+ipcMain.handle("database-disconnect", (_event, { token }) => {
+  if (!requireAuth(token)) return { ok: false, error: "Unauthorized" };
+  return databaseManager.disconnect();
+});
+
+ipcMain.handle("database-get-status", (_event, { token }) => {
+  if (!requireAuth(token)) return { ok: false, error: "Unauthorized" };
+  return { ok: true, ...databaseManager.getStatus() };
+});
+
+ipcMain.handle("database-get-logging-status", (_event, { token }) => {
+  if (!requireAuth(token)) return { ok: false, error: "Unauthorized" };
+  return { ok: true, ...databaseManager.getLoggingStatus() };
 });
 
 ipcMain.handle("admin-login", (_event, { username, password }) => {
@@ -310,12 +383,11 @@ ipcMain.handle("reconnect", async () => {
 
 function resolveRange(start, end) {
   let startTime, endTime, rangeLabel;
-  if (start && end) {
-    startTime = new Date(start).getTime();
-    endTime = new Date(end).getTime();
-    rangeLabel = `${start.slice(0, 10)}_to_${end.slice(0, 10)}`;
+  if (start || end) {
+    startTime = start ? new Date(start).getTime() : 0;
+    endTime = end ? new Date(end).getTime() : Date.now();
+    rangeLabel = `${start ? start.slice(0, 10) : "beginning"}_to_${end ? end.slice(0, 10) : "now"}`;
   } else {
-    // No range given -> default to today only
     const now = new Date();
     startTime = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     endTime = now.getTime();
@@ -332,12 +404,47 @@ function readSensorRows(sensorId, startTime, endTime) {
   for (const line of raw.split("\n")) {
     if (!line.trim()) continue;
     const [isoTs, rawValue] = line.split(",");
-    const t = new Date(isoTs).getTime();
-    if (t >= startTime && t <= endTime) {
-      rows.push({ timestamp: new Date(isoTs), value: Number(rawValue) });
+    const timestamp = new Date(isoTs);
+    const time = timestamp.getTime();
+    if (Number.isFinite(time) && time >= startTime && time <= endTime) {
+      rows.push({ sensorId, timestamp, value: Number(rawValue) });
     }
   }
   return rows;
+}
+
+ipcMain.handle("get-sensor-history", async (_event, { sensorId, start, end }) => {
+  if (!sensors.some((sensor) => sensor.id === sensorId)) {
+    return { ok: false, error: "Sensor not found" };
+  }
+  if (!start || !end) return { ok: false, error: "Select both a start and end date/time." };
+  const startTime = new Date(start);
+  const endTime = new Date(end);
+  if (
+    !Number.isFinite(startTime.getTime()) ||
+    !Number.isFinite(endTime.getTime()) ||
+    startTime > endTime
+  ) {
+    return { ok: false, error: "Invalid date range" };
+  }
+  if (!databaseManager.getStatus().activeDatabase) {
+    return { ok: false, error: "Connect a database to load historical readings." };
+  }
+  try {
+    const rows = await databaseManager.getSensorReadings(sensorId, startTime, endTime);
+    return { ok: true, readings: rows.filter((row) => row.sensorId === sensorId) };
+  } catch (error) {
+    const message = safeDatabaseError(error);
+    console.error("Historical sensor query failed:", message);
+    return { ok: false, error: message };
+  }
+});
+
+async function readExportRows(sensorId, startTime, endTime) {
+  if (databaseManager.getStatus().configured) {
+    return databaseManager.getSensorReadings(sensorId, new Date(startTime), new Date(endTime));
+  }
+  return readSensorRows(sensorId, startTime, endTime);
 }
 
 function buildSensorSheet(workbook, sensor, rows, sheetNameOverride) {
@@ -352,75 +459,94 @@ function buildSensorSheet(workbook, sensor, rows, sheetNameOverride) {
   const headerRow = sheet.addRow(["Date", "Time", `Value (${sensor.unit || ""})`]);
   headerRow.font = { bold: true };
   for (const row of rows) {
+    const timestamp = row.timestamp instanceof Date ? row.timestamp : new Date(row.timestamp);
     sheet.addRow([
-      row.timestamp.toLocaleDateString(),
-      row.timestamp.toLocaleTimeString([], { hour12: false }),
+      timestamp.toLocaleDateString(),
+      timestamp.toLocaleTimeString([], { hour12: false }),
       row.value,
     ]);
   }
   return sheet;
 }
 
-ipcMain.handle("export-sensor-log", async (_event, { sensorId, start, end }) => {
-  const sensor = sensors.find((s) => s.id === sensorId);
-  if (!sensor) return { ok: false, error: "Sensor not found" };
+function uniqueWorksheetName(label, usedNames) {
+  const base = (label || "Sensor").replace(/[\\/*?:[\]]/g, "").slice(0, 31) || "Sensor";
+  let name = base;
+  let suffix = 1;
+  while (usedNames.has(name.toLowerCase())) {
+    const ending = `_${suffix}`;
+    name = `${base.slice(0, 31 - ending.length)}${ending}`;
+    suffix += 1;
+  }
+  usedNames.add(name.toLowerCase());
+  return name;
+}
 
+ipcMain.handle("export-sensor-log", async (_event, { sensorId, start, end }) => {
+  const sensor = sensors.find((item) => item.id === sensorId);
+  if (!sensor) return { ok: false, error: "Sensor not found" };
   const { startTime, endTime, rangeLabel } = resolveRange(start, end);
-  if (Number.isNaN(startTime) || Number.isNaN(endTime) || startTime > endTime) {
+  if (!Number.isFinite(startTime) || !Number.isFinite(endTime) || startTime > endTime) {
     return { ok: false, error: "Invalid date range" };
   }
+  try {
+    const rows = (await readExportRows(sensorId, startTime, endTime))
+      .filter((row) => row.sensorId === sensorId);
+    if (!rows.length) return { ok: false, error: "No data logged in the selected range" };
 
-  const rows = readSensorRows(sensorId, startTime, endTime);
-  if (rows.length === 0) {
-    return { ok: false, error: "No data logged in the selected range" };
+    const safeLabel = sensor.label.replace(/[^a-z0-9]+/gi, "_");
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      title: `Export ${sensor.label} log`,
+      defaultPath: `${safeLabel}_${rangeLabel}.xlsx`,
+      filters: [{ name: "Excel Workbook", extensions: ["xlsx"] }],
+    });
+    if (canceled || !filePath) return { ok: false, error: "Export cancelled" };
+
+    const workbook = new ExcelJS.Workbook();
+    buildSensorSheet(workbook, sensor, rows);
+    await workbook.xlsx.writeFile(filePath);
+    return { ok: true, path: filePath, count: rows.length };
+  } catch (error) {
+    const message = safeDatabaseError(error);
+    console.error("Sensor export failed:", message);
+    return { ok: false, error: message };
   }
-
-  const safeLabel = sensor.label.replace(/[^a-z0-9]+/gi, "_");
-  const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
-    title: `Export ${sensor.label} log`,
-    defaultPath: `${safeLabel}_${rangeLabel}.xlsx`,
-    filters: [{ name: "Excel Workbook", extensions: ["xlsx"] }],
-  });
-  if (canceled || !filePath) return { ok: false, error: "Export cancelled" };
-
-  const workbook = new ExcelJS.Workbook();
-  buildSensorSheet(workbook, sensor, rows);
-  await workbook.xlsx.writeFile(filePath);
-  return { ok: true, path: filePath, count: rows.length };
 });
 
 ipcMain.handle("export-all-logs", async (_event, { start, end }) => {
   if (sensors.length === 0) return { ok: false, error: "No sensors configured" };
-
   const { startTime, endTime, rangeLabel } = resolveRange(start, end);
-  if (Number.isNaN(startTime) || Number.isNaN(endTime) || startTime > endTime) {
+  if (!Number.isFinite(startTime) || !Number.isFinite(endTime) || startTime > endTime) {
     return { ok: false, error: "Invalid date range" };
   }
+  try {
+    const perSensor = await Promise.all(sensors.map(async (sensor) => ({
+      sensor,
+      rows: (await readExportRows(sensor.id, startTime, endTime))
+        .filter((row) => row.sensorId === sensor.id),
+    })));
+    const totalRows = perSensor.reduce((sum, entry) => sum + entry.rows.length, 0);
+    if (!totalRows) {
+      return { ok: false, error: "No data logged in the selected range for any sensor" };
+    }
 
-  const perSensor = sensors.map((sensor) => ({
-    sensor,
-    rows: readSensorRows(sensor.id, startTime, endTime),
-  }));
-  const totalRows = perSensor.reduce((sum, s) => sum + s.rows.length, 0);
-  if (totalRows === 0) {
-    return { ok: false, error: "No data logged in the selected range for any sensor" };
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      title: "Export all sensor logs",
+      defaultPath: `all_sensors_${rangeLabel}.xlsx`,
+      filters: [{ name: "Excel Workbook", extensions: ["xlsx"] }],
+    });
+    if (canceled || !filePath) return { ok: false, error: "Export cancelled" };
+
+    const workbook = new ExcelJS.Workbook();
+    const usedNames = new Set();
+    for (const { sensor, rows } of perSensor) {
+      buildSensorSheet(workbook, sensor, rows, uniqueWorksheetName(sensor.label, usedNames));
+    }
+    await workbook.xlsx.writeFile(filePath);
+    return { ok: true, path: filePath, count: totalRows, sensors: perSensor.length };
+  } catch (error) {
+    const message = safeDatabaseError(error);
+    console.error("All-sensor export failed:", message);
+    return { ok: false, error: message };
   }
-
-  const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
-    title: "Export all sensor logs",
-    defaultPath: `all_sensors_${rangeLabel}.xlsx`,
-    filters: [{ name: "Excel Workbook", extensions: ["xlsx"] }],
-  });
-  if (canceled || !filePath) return { ok: false, error: "Export cancelled" };
-
-  const workbook = new ExcelJS.Workbook();
-  const usedNames = new Set();
-  for (const { sensor, rows } of perSensor) {
-    let name = (sensor.label || "Sensor").replace(/[\\/*?:[\]]/g, "").slice(0, 31);
-    while (usedNames.has(name)) name = `${name.slice(0, 28)}_${usedNames.size}`;
-    usedNames.add(name);
-    buildSensorSheet(workbook, sensor, rows, name);
-  }
-  await workbook.xlsx.writeFile(filePath);
-  return { ok: true, path: filePath, count: totalRows, sensors: perSensor.length };
 });
