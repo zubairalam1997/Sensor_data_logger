@@ -61,7 +61,7 @@ exports.default = async function (context) {
   const stagingDir = fs.mkdtempSync(path.join(os.tmpdir(), "modbus-dashboard-asar-"));
 
   try {
-    for (const entry of ["main.js", "preload.js", "renderer", "sensors.json", "settings.json", "package.json"]) {
+    for (const entry of ["main.js", "preload.js", "database", "renderer", "sensors.json", "settings.json", "package.json"]) {
       fs.cpSync(path.join(projectRoot, entry), path.join(stagingDir, entry), { recursive: true });
     }
 

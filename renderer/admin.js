@@ -7,6 +7,14 @@ const TRASH_ICON = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" 
   <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0-1 14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2L4 6h16Z"/>
   <path d="M10 11v6M14 11v6"/>
 </svg>`;
+const DATABASE_PORTS = { sqlserver: 1433, postgres: 5432, mysql: 3306 };
+const DATABASE_LABELS = {
+  sqlserver: "Microsoft SQL Server",
+  postgres: "PostgreSQL",
+  mysql: "MySQL",
+};
+let databaseStatus = null;
+let databaseConfigStatus = null;
 
 // Accepts either a 0-based offset (0, 2, 3...) or standard Modbus register
 // notation (40001, 400001, 30001, 300001...) and returns the 0-based offset
@@ -60,6 +68,191 @@ function setStatus(elId, message, isError) {
   el.classList.toggle("ok", !isError && !!message);
 }
 
+function formatDatabaseTime(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString();
+}
+
+function renderDatabaseStatus(status) {
+  databaseStatus = status;
+  const state = status?.state || "Disconnected";
+  const badge = document.getElementById("databaseStateBadge");
+  badge.textContent = state;
+  badge.className = "database-state-badge";
+  if (state === "Connected") badge.classList.add("connected");
+  else if (state === "Connection Failed" || state === "Logging Error") badge.classList.add("failed");
+  else if (state === "Connecting" || state === "Reconnecting") badge.classList.add("connecting");
+
+  const displayedConfig = status?.activeDatabase || status?.configuredDatabase;
+  document.getElementById("activeDatabaseName").textContent = displayedConfig
+    ? `${DATABASE_LABELS[displayedConfig.type] || displayedConfig.type} · ${displayedConfig.database}`
+    : "Not connected";
+  document.getElementById("activeDatabaseServer").textContent = displayedConfig
+    ? `${displayedConfig.host}:${displayedConfig.port}`
+    : "—";
+  document.getElementById("activeDatabaseState").textContent = state;
+  document.getElementById("databaseLastConnection").textContent =
+    formatDatabaseTime(status?.lastSuccessfulConnection);
+  document.getElementById("databaseLastError").textContent = status?.lastError || "";
+  document.getElementById("databaseDisconnectBtn").disabled = !status?.activeDatabase;
+}
+
+function loadDatabaseForm(config, hasSavedPassword) {
+  const typeInput = document.getElementById("databaseType");
+  const previousType = typeInput.value;
+  if (config?.type) typeInput.value = config.type;
+  const type = typeInput.value;
+  document.getElementById("databaseHost").value = config?.host || "";
+  document.getElementById("databasePort").value = String(config?.port || DATABASE_PORTS[type]);
+  document.getElementById("databaseName").value = config?.database || "";
+  document.getElementById("databaseUsername").value = config?.username || "";
+  document.getElementById("databasePassword").value = "";
+  document.getElementById("databasePassword").placeholder = hasSavedPassword
+    ? "Saved securely — leave blank to reuse"
+    : "Enter database password";
+  document.getElementById("databasePasswordHint").textContent = hasSavedPassword
+    ? "Saved password is encrypted and never displayed. Leave blank to reuse it."
+    : "Password is encrypted before it is saved.";
+  if (!config && previousType !== type) {
+    document.getElementById("databasePort").value = String(DATABASE_PORTS[type]);
+  }
+}
+
+async function loadDatabaseData() {
+  try {
+    const result = await window.api.databaseGetConfigStatus(token);
+    if (!result.ok) throw new Error(result.error);
+    databaseConfigStatus = result;
+    loadDatabaseForm(result.config, result.hasSavedPassword);
+    renderDatabaseStatus(result.status);
+  } catch (error) {
+    showDatabaseResult("Unable to load database status.", "error", error.message);
+    renderDatabaseStatus({ state: "Connection Failed", lastError: error.message });
+  }
+}
+
+function readDatabaseForm() {
+  const type = document.getElementById("databaseType").value;
+  const config = {
+    type,
+    host: document.getElementById("databaseHost").value.trim(),
+    port: Number(document.getElementById("databasePort").value),
+    database: document.getElementById("databaseName").value.trim(),
+    username: document.getElementById("databaseUsername").value.trim(),
+    password: document.getElementById("databasePassword").value,
+  };
+  const savedConfig = databaseConfigStatus?.config;
+  if (type !== "sqlserver" && savedConfig?.type === type) {
+    config.sslEnabled = Boolean(savedConfig.sslEnabled);
+    config.trustServerCertificate = Boolean(savedConfig.trustServerCertificate);
+  }
+  return config;
+}
+
+function showDatabaseResult(message, state, details = "") {
+  const result = document.getElementById("databaseTestResult");
+  result.className = `database-test-result visible ${state}`;
+  result.textContent = details ? `${message} ${details}` : message;
+}
+
+function sameDatabaseTarget(first, second) {
+  if (!first || !second) return false;
+  return ["type", "host", "port", "database", "username"]
+    .every((key) => (first[key] || "") === (second[key] || ""));
+}
+
+async function testDatabaseConnection() {
+  const button = document.getElementById("databaseTestBtn");
+  button.disabled = true;
+  showDatabaseResult("Testing database connection...", "loading");
+  try {
+    const result = await window.api.databaseTestConnection(token, readDatabaseForm());
+    if (result.ok) {
+      showDatabaseResult(
+        "Connection Successful.",
+        "success",
+        `Database: ${result.type}; Host: ${result.host}; Port: ${result.port}; ` +
+          `Name: ${result.database}; Response time: ${result.responseTimeMs} ms.`
+      );
+    } else {
+      showDatabaseResult("Connection Failed.", "error", result.error);
+    }
+  } catch (error) {
+    showDatabaseResult("Connection test failed.", "error", error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function connectDatabase() {
+  const button = document.getElementById("databaseConnectBtn");
+  const config = readDatabaseForm();
+  const active = databaseStatus?.activeDatabase;
+  if (active && !sameDatabaseTarget(active, config)) {
+    const confirmed = await confirmDialog(
+      "Switch active database?",
+      `Future sensor readings will be stored in ${DATABASE_LABELS[config.type]} at ${config.host}:${config.port}. ` +
+        "Existing data in the current database will not be changed or migrated.",
+      "Switch database"
+    );
+    if (!confirmed) return;
+  }
+
+  button.disabled = true;
+  showDatabaseResult("Connecting and initializing sensor history storage...", "loading");
+  try {
+    const result = await window.api.databaseConnect(token, config);
+    if (result.ok) {
+      document.getElementById("databasePassword").value = "";
+      databaseConfigStatus = await window.api.databaseGetConfigStatus(token);
+      document.getElementById("databasePassword").placeholder = "Saved securely — leave blank to reuse";
+      document.getElementById("databasePasswordHint").textContent =
+        "Saved password is encrypted and never displayed. Leave blank to reuse it.";
+      showDatabaseResult("Database connected and sensor history table is ready.", "success");
+      renderDatabaseStatus(result.status);
+    } else {
+      showDatabaseResult("Database connection was not changed.", "error", result.error);
+      const current = await window.api.databaseGetStatus(token);
+      if (current.ok) renderDatabaseStatus(current);
+    }
+  } catch (error) {
+    showDatabaseResult("Unable to connect database.", "error", error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function disconnectDatabase() {
+  const confirmed = await confirmDialog(
+    "Disconnect database?",
+    "Historical database logging will stop until a database is connected again. The saved configuration and existing database data will be kept.",
+    "Disconnect"
+  );
+  if (!confirmed) return;
+
+  const button = document.getElementById("databaseDisconnectBtn");
+  button.disabled = true;
+  try {
+    const result = await window.api.databaseDisconnect(token);
+    if (result.ok) {
+      showDatabaseResult(
+        "Database disconnected. Sensor monitoring will continue without historical storage.",
+        "success"
+      );
+      renderDatabaseStatus(result.status);
+    } else {
+      showDatabaseResult("Database disconnect failed.", "error", result.error);
+      const current = await window.api.databaseGetStatus(token);
+      if (current.ok) renderDatabaseStatus(current);
+    }
+  } catch (error) {
+    showDatabaseResult("Unable to disconnect database.", "error", error.message);
+  } finally {
+    button.disabled = !databaseStatus?.activeDatabase;
+  }
+}
+
 function renderSensorList() {
   const list = document.getElementById("sensorList");
   list.innerHTML = "";
@@ -87,55 +280,11 @@ function renderSensorList() {
       if (result.ok) {
         sensors = result.sensors;
         renderSensorList();
-        renderSensorExports();
       } else {
         alert(result.error);
       }
     });
     list.appendChild(row);
-  }
-}
-
-function renderSensorExports() {
-  const container = document.getElementById("sensorExports");
-  container.innerHTML = "";
-  for (const sensor of sensors) {
-    const row = document.createElement("div");
-    row.className = "sensor-export-row";
-    row.innerHTML = `
-      <div class="sensor-export-name">${sensor.label} (${sensor.unit || ""})</div>
-      <div class="log-export">
-        <div class="field">
-          <label>From</label>
-          <input type="datetime-local" class="log-start" />
-        </div>
-        <div class="field">
-          <label>To</label>
-          <input type="datetime-local" class="log-end" />
-        </div>
-        <button type="button" class="export-btn">Download Excel</button>
-        <span class="export-status"></span>
-      </div>
-    `;
-    const startInput = row.querySelector(".log-start");
-    const endInput = row.querySelector(".log-end");
-    const statusEl = row.querySelector(".export-status");
-    row.querySelector(".export-btn").addEventListener("click", async () => {
-      statusEl.textContent = "Exporting…";
-      statusEl.classList.remove("error");
-      const result = await window.api.exportSensorLog({
-        sensorId: sensor.id,
-        start: startInput.value || null,
-        end: endInput.value || null,
-      });
-      if (result.ok) {
-        statusEl.textContent = `Saved ${result.count} rows`;
-      } else {
-        statusEl.textContent = result.error;
-        statusEl.classList.add("error");
-      }
-    });
-    container.appendChild(row);
   }
 }
 
@@ -164,7 +313,7 @@ async function loadAdminData() {
   await populatePortOptions();
   populateSettingsForm();
   renderSensorList();
-  renderSensorExports();
+  await loadDatabaseData();
 }
 
 function showAdmin() {
@@ -197,12 +346,27 @@ async function init() {
   document.getElementById("logoutBtn").addEventListener("click", async () => {
     if (token) await window.api.adminLogout(token);
     token = null;
+    document.getElementById("databasePassword").value = "";
     showLogin();
   });
 
   document.getElementById("backBtn").addEventListener("click", () => {
     window.close();
   });
+
+  document.getElementById("databaseType").addEventListener("change", (event) => {
+    document.getElementById("databasePort").value = String(DATABASE_PORTS[event.target.value]);
+  });
+  document.getElementById("databasePasswordToggle").addEventListener("click", (event) => {
+    const passwordInput = document.getElementById("databasePassword");
+    const isVisible = passwordInput.type === "text";
+    passwordInput.type = isVisible ? "password" : "text";
+    event.currentTarget.setAttribute("aria-label", isVisible ? "Show password" : "Hide password");
+    event.currentTarget.title = isVisible ? "Show password" : "Hide password";
+  });
+  document.getElementById("databaseTestBtn").addEventListener("click", testDatabaseConnection);
+  document.getElementById("databaseConnectBtn").addEventListener("click", connectDatabase);
+  document.getElementById("databaseDisconnectBtn").addEventListener("click", disconnectDatabase);
 
   document.getElementById("refreshPortsBtn").addEventListener("click", async () => {
     const ports = await window.api.listPorts();
@@ -250,7 +414,6 @@ async function init() {
     if (result.ok) {
       sensors = result.sensors;
       renderSensorList();
-      renderSensorExports();
       setStatus("addSensorStatus", `Added "${sensor.label}"`, false);
       e.target.reset();
       document.getElementById("s-slaveId").value = 1;
@@ -274,31 +437,17 @@ async function init() {
     }
   });
 
-  document.getElementById("exportAllBtn").addEventListener("click", async () => {
-    const statusEl = document.getElementById("exportAllStatus");
-    statusEl.textContent = "Exporting…";
-    statusEl.classList.remove("error");
-    const result = await window.api.exportAllLogs({
-      start: document.getElementById("allLogStart").value || null,
-      end: document.getElementById("allLogEnd").value || null,
-    });
-    if (result.ok) {
-      statusEl.textContent = `Saved ${result.count} rows across ${result.sensors} sensor(s)`;
-    } else {
-      statusEl.textContent = result.error;
-      statusEl.classList.add("error");
-    }
-  });
-
   window.api.onSensorsUpdated((updatedSensors) => {
     sensors = updatedSensors;
     if (token) {
       renderSensorList();
-      renderSensorExports();
     }
   });
   window.api.onSettingsUpdated((updatedSettings) => {
     settings = updatedSettings;
+  });
+  window.api.onDatabaseStatusUpdated((updatedStatus) => {
+    if (token) renderDatabaseStatus(updatedStatus);
   });
 
   showLogin();

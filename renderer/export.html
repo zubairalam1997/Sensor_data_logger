@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Export Sensor Data</title>
+<link rel="stylesheet" href="style.css" />
+<link rel="stylesheet" href="export.css" />
+</head>
+<body class="export-page">
+  <header class="app-header export-header">
+    <div class="export-brand">
+      <span class="export-header-icon" aria-hidden="true">↓</span>
+      <div>
+        <h1>EXPORT SENSOR DATA</h1>
+        <p>Download historical data from individual sensors or all configured sensors.</p>
+      </div>
+    </div>
+    <button type="button" class="secondary" id="backBtn">Back to Dashboard</button>
+  </header>
+
+  <main class="export-main">
+    <section class="export-card export-all-card">
+      <div class="export-card-heading">
+        <h2>Export All Sensors</h2>
+        <p>Export raw sensor readings from all configured sensors in one Excel file.</p>
+      </div>
+      <div class="export-range">
+        <div class="field">
+          <label for="allLogStart">From Date &amp; Time</label>
+          <input id="allLogStart" type="datetime-local" />
+        </div>
+        <div class="field">
+          <label for="allLogEnd">To Date &amp; Time</label>
+          <input id="allLogEnd" type="datetime-local" />
+        </div>
+        <button type="button" class="export-btn" id="exportAllBtn">Download All Sensors (Excel)</button>
+      </div>
+      <div class="export-status" id="exportAllStatus" role="status"></div>
+    </section>
+
+    <section>
+      <h2 class="individual-heading">Individual Sensor Export</h2>
+      <p>Each workbook includes the selected sensor's raw readings.</p>
+      <div class="individual-export-grid" id="sensorExports"></div>
+      <div class="empty-export-state" id="noSensors" style="display:none">
+        No sensors configured. Add a sensor from the Admin page.
+      </div>
+    </section>
+  </main>
+  <script src="export.js"></script>
+</body>
+</html>

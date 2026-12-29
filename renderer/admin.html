@@ -4,6 +4,7 @@
 <meta charset="UTF-8" />
 <title>Modbus Dashboard — Admin</title>
 <link rel="stylesheet" href="style.css" />
+<link rel="stylesheet" href="database.css" />
 </head>
 <body>
   <div class="login-wrap" id="loginWrap">
@@ -124,21 +125,74 @@
         <div class="sensor-list" id="sensorList"></div>
       </section>
 
-      <section class="admin-section">
-        <h2>Export data</h2>
-        <div class="log-export" id="exportAllPanel">
-          <div class="field">
-            <label for="allLogStart">From</label>
-            <input id="allLogStart" type="datetime-local" />
+      <section class="admin-section database-section">
+        <div class="database-heading">
+          <div>
+            <h2>DATABASE CONFIGURATION</h2>
+            <p>Configure and manage the database connection used for sensor history.</p>
           </div>
-          <div class="field">
-            <label for="allLogEnd">To</label>
-            <input id="allLogEnd" type="datetime-local" />
-          </div>
-          <button type="button" class="export-btn" id="exportAllBtn">Download all sensors (Excel)</button>
-          <span class="export-status" id="exportAllStatus"></span>
+          <span class="database-state-badge" id="databaseStateBadge">Disconnected</span>
         </div>
-        <div class="sensor-exports" id="sensorExports"></div>
+
+        <div class="database-status-card">
+          <div class="database-status-grid">
+            <div><span>Active database</span><strong id="activeDatabaseName">Not connected</strong></div>
+            <div><span>Server</span><strong id="activeDatabaseServer">—</strong></div>
+            <div><span>Connection status</span><strong id="activeDatabaseState">Disconnected</strong></div>
+            <div><span>Last successful connection</span><strong id="databaseLastConnection">—</strong></div>
+          </div>
+          <p class="database-last-error" id="databaseLastError"></p>
+        </div>
+
+        <form id="databaseConfigForm">
+          <div class="database-form-grid">
+            <div class="field">
+              <label for="databaseType">Database type</label>
+              <select id="databaseType">
+                <option value="sqlserver">Microsoft SQL Server</option>
+                <option value="postgres">PostgreSQL</option>
+                <option value="mysql">MySQL</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="databaseHost">Server address / hostname / IP address</label>
+              <input id="databaseHost" type="text" placeholder="localhost or 192.168.1.100" required />
+            </div>
+            <div class="field">
+              <label for="databasePort">Port</label>
+              <input id="databasePort" type="number" min="1" max="65535" required />
+            </div>
+            <div class="field">
+              <label for="databaseName">Database name</label>
+              <input id="databaseName" type="text" required />
+            </div>
+            <div class="field">
+              <label for="databaseUsername">Username</label>
+              <input id="databaseUsername" type="text" autocomplete="username" required />
+            </div>
+            <div class="field">
+              <label for="databasePassword">Password</label>
+              <div class="database-password-field">
+                <input id="databasePassword" type="password" autocomplete="new-password" />
+                <button type="button" class="secondary" id="databasePasswordToggle"
+                        aria-label="Show password" title="Show password">
+                  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
+                    stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/>
+                    <circle cx="12" cy="12" r="3"/>
+                  </svg>
+                </button>
+              </div>
+              <p class="hint" id="databasePasswordHint">Password is never displayed after saving.</p>
+            </div>
+          </div>
+          <div class="database-actions">
+            <button type="button" class="secondary" id="databaseTestBtn">Test Connection</button>
+            <button type="button" class="database-connect-btn" id="databaseConnectBtn">Connect Database</button>
+            <button type="button" class="danger" id="databaseDisconnectBtn" disabled>Disconnect Database</button>
+          </div>
+        </form>
+        <div class="database-test-result" id="databaseTestResult" role="status" aria-live="polite"></div>
       </section>
 
       <section class="admin-section">

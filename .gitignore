@@ -12,6 +12,7 @@ npm-debug.log*
 
 # Secrets / local config
 admin-auth.json
+database-config.json
 .env
 .env.*
 
