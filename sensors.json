@@ -1,0 +1,22 @@
+[
+  {
+    "id": "humidity-mxyg3r9w",
+    "label": "Humidity",
+    "unit": "%RH",
+    "slaveId": 4,
+    "registerType": "holding",
+    "address": 2,
+    "scale": 100,
+    "color": "#31ed3d"
+  },
+  {
+    "id": "temperature-mxyg6odn",
+    "label": "Temperature",
+    "unit": "°C",
+    "slaveId": 4,
+    "registerType": "holding",
+    "address": 0,
+    "scale": 100,
+    "color": "#f70202"
+  }
+]

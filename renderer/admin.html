@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Modbus Dashboard — Admin</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="login-wrap" id="loginWrap">
+    <div class="login-card">
+      <h2>Admin login</h2>
+      <p class="hint">Sign in to manage sensors and connection settings.</p>
+      <form id="loginForm">
+        <div class="field">
+          <label for="loginUsername">Username</label>
+          <input id="loginUsername" type="text" autocomplete="username" required />
+        </div>
+        <div class="field">
+          <label for="loginPassword">Password</label>
+          <input id="loginPassword" type="password" autocomplete="current-password" required />
+        </div>
+        <button type="submit">Log in</button>
+        <div class="login-error" id="loginError"></div>
+      </form>
+    </div>
+  </div>
+
+  <div id="adminContent">
+    <header class="app-header">
+      <h1>ADMIN</h1>
+      <div class="header-right">
+        <button type="button" class="secondary" id="backBtn">Back to dashboard</button>
+        <button type="button" class="danger" id="logoutBtn">Log out</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="admin-section">
+        <h2>Connection settings</h2>
+        <form id="settingsForm">
+          <div class="field">
+            <label for="port">Port</label>
+            <div class="port-field">
+              <input id="port" type="text" list="portOptions" placeholder="e.g. COM3" autocomplete="off" required />
+              <datalist id="portOptions"></datalist>
+              <button type="button" id="refreshPortsBtn" class="secondary" title="Re-scan available ports">Refresh</button>
+            </div>
+            <p class="hint">Pick a detected port or type any COM port name.</p>
+          </div>
+          <div class="field">
+            <label for="baudRate">Baud rate</label>
+            <select id="baudRate">
+              <option>2400</option>
+              <option>4800</option>
+              <option>9600</option>
+              <option>19200</option>
+              <option>38400</option>
+              <option>57600</option>
+              <option>115200</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="parity">Parity</label>
+            <select id="parity">
+              <option value="none">None</option>
+              <option value="even">Even</option>
+              <option value="odd">Odd</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="pollIntervalMs">Poll interval (ms)</label>
+            <input id="pollIntervalMs" type="number" min="200" step="100" />
+          </div>
+          <button type="submit">Apply &amp; reconnect</button>
+        </form>
+        <div class="status-msg" id="settingsStatus"></div>
+      </section>
+
+      <section class="admin-section">
+        <h2>Add sensor</h2>
+        <form id="addSensorForm">
+          <div class="field">
+            <label for="s-label">Label</label>
+            <input id="s-label" type="text" placeholder="Pressure" required />
+          </div>
+          <div class="field">
+            <label for="s-unit">Unit</label>
+            <input id="s-unit" type="text" placeholder="bar" />
+          </div>
+          <div class="field">
+            <label for="s-slaveId">Slave ID</label>
+            <input id="s-slaveId" type="number" min="1" value="1" required />
+          </div>
+          <div class="field">
+            <label for="s-registerType">Register type</label>
+            <select id="s-registerType">
+              <option value="holding">Holding</option>
+              <option value="input">Input</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="s-address"
+                  title="Enter either the 0-based offset (0, 2, 3...) or the full register number (40001, 400001...) — both work">
+              Register address
+            </label>
+            <input id="s-address" type="number" min="0" value="0" required
+                  title="0-based offset, or full register number like 40001 / 400001 — auto-converted" />
+          </div>
+          <div class="field">
+            <label for="s-scale">Scale (divide raw by)</label>
+            <input id="s-scale" type="number" min="1" value="1" required />
+          </div>
+          <div class="field">
+            <label for="s-color">Line color</label>
+            <input id="s-color" type="color" value="#2f6fed" />
+          </div>
+          <button type="submit">Add sensor</button>
+        </form>
+        <div class="status-msg" id="addSensorStatus"></div>
+      </section>
+
+      <section class="admin-section">
+        <h2>Configured sensors</h2>
+        <div class="sensor-list" id="sensorList"></div>
+      </section>
+
+      <section class="admin-section">
+        <h2>Export data</h2>
+        <div class="log-export" id="exportAllPanel">
+          <div class="field">
+            <label for="allLogStart">From</label>
+            <input id="allLogStart" type="datetime-local" />
+          </div>
+          <div class="field">
+            <label for="allLogEnd">To</label>
+            <input id="allLogEnd" type="datetime-local" />
+          </div>
+          <button type="button" class="export-btn" id="exportAllBtn">Download all sensors (Excel)</button>
+          <span class="export-status" id="exportAllStatus"></span>
+        </div>
+        <div class="sensor-exports" id="sensorExports"></div>
+      </section>
+
+      <section class="admin-section">
+        <h2>Change admin password</h2>
+        <form id="changePasswordForm">
+          <div class="field">
+            <label for="currentPassword">Current password</label>
+            <input id="currentPassword" type="password" autocomplete="current-password" required />
+          </div>
+          <div class="field">
+            <label for="newPassword">New password (min 6 chars)</label>
+            <input id="newPassword" type="password" autocomplete="new-password" minlength="6" required />
+          </div>
+          <button type="submit">Update password</button>
+        </form>
+        <div class="status-msg" id="passwordStatus"></div>
+      </section>
+    </main>
+  </div>
+
+  <div class="modal-overlay" id="confirmModal">
+    <div class="modal">
+      <h3 id="confirmModalTitle">Remove sensor?</h3>
+      <p id="confirmModalBody"></p>
+      <div class="modal-actions">
+        <button type="button" class="secondary" id="confirmModalCancel">Cancel</button>
+        <button type="button" class="danger" id="confirmModalConfirm">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="admin.js"></script>
+</body>
+</html>

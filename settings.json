@@ -1,0 +1,7 @@
+{
+  "port": "COM13",
+  "baudRate": 9600,
+  "parity": "even",
+  "pollIntervalMs": 2000,
+  "historyLength": 120
+}

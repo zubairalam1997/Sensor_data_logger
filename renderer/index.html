@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Modbus Sensor Dashboard</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="app-header">
+    <h1>SENSOR MONITORING</h1>
+    <div class="header-right">
+      <div class="status" id="connectionStatus">
+        <span class="dot"></span>
+        <span id="connectionText">Connecting…</span>
+      </div>
+      <button type="button" class="secondary" id="adminBtn">Admin</button>
+    </div>
+  </header>
+
+  <main>
+    <div class="value-bar" id="valueBar"></div>
+    <div class="charts-grid" id="chartsGrid"></div>
+    <div class="empty-state" id="emptyState" style="display:none">
+      No sensors configured yet — add one from the Admin page.
+    </div>
+  </main>
+
+  <script src="chart.umd.js"></script>
+  <script src="renderer.js"></script>
+</body>
+</html>
