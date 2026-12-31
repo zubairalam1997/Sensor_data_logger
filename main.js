@@ -93,6 +93,16 @@ function verifyCredentials(username, password) {
   return hashPassword(password, adminAuth.salt) === adminAuth.hash;
 }
 
+// Excel exports are gated by the admin password. A successful unlock hands
+// the export window a separate token (it grants no admin rights).
+const exportTokens = new Set();
+let exportFailures = 0;
+let exportLockedUntil = 0;
+
+function requireExportAuth(token) {
+  return typeof token === "string" && exportTokens.has(token);
+}
+
 function requireAuth(token) {
   return typeof token === "string" && validTokens.has(token);
 }
@@ -146,6 +156,43 @@ async function connectModbus() {
   }
 }
 
+// ---- 5-minute averages ----
+// From app start, every 5 minutes: average all readings taken in that window
+// (per sensor), log it to the database and push it to the charts.
+const AVERAGE_INTERVAL_MS = 5 * 60 * 1000;
+const MAX_RECENT_AVERAGES = 288; // 24 h of 5-minute points per sensor
+let averageWindowStart = Date.now();
+const averageAccumulators = new Map(); // sensorId -> { sum, count }
+const recentAverages = new Map(); // sensorId -> [{ x, y }]
+
+function addToAverage(sensorId, value) {
+  const acc = averageAccumulators.get(sensorId) || { sum: 0, count: 0 };
+  acc.sum += value;
+  acc.count += 1;
+  averageAccumulators.set(sensorId, acc);
+}
+
+function closeAverageWindow() {
+  const windowStart = averageWindowStart;
+  const windowEnd = Date.now();
+  averageWindowStart = windowEnd;
+  const averages = [];
+  for (const [sensorId, acc] of averageAccumulators) {
+    if (acc.count === 0) continue;
+    const value = acc.sum / acc.count;
+    averages.push({ sensorId, windowStart, windowEnd, value, sampleCount: acc.count });
+    const list = recentAverages.get(sensorId) || [];
+    list.push({ x: windowEnd, y: value });
+    if (list.length > MAX_RECENT_AVERAGES) list.shift();
+    recentAverages.set(sensorId, list);
+    send("sensor-average", { id: sensorId, value, timestamp: windowEnd });
+  }
+  averageAccumulators.clear();
+  if (averages.length) databaseManager.logAverages(averages);
+}
+
+let averageTimer = null;
+
 function restartPolling() {
   if (pollTimer) clearInterval(pollTimer);
   pollTimer = setInterval(pollSensors, settings.pollIntervalMs);
@@ -176,6 +223,7 @@ async function pollSensors() {
       const raw = result.data[0];
       const value = raw / sensor.scale;
       appendLog(sensor.id, timestamp, value);
+      addToAverage(sensor.id, value);
       readings.push({ sensorId: sensor.id, timestamp, value });
       send("sensor-data", { id: sensor.id, value, timestamp, error: null });
     } catch (err) {
@@ -246,6 +294,8 @@ app.whenReady().then(async () => {
   });
   await connectModbus();
   restartPolling();
+  averageWindowStart = Date.now();
+  averageTimer = setInterval(closeAverageWindow, AVERAGE_INTERVAL_MS);
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -254,6 +304,7 @@ app.whenReady().then(async () => {
 
 app.on("window-all-closed", () => {
   if (pollTimer) clearInterval(pollTimer);
+  if (averageTimer) clearInterval(averageTimer);
   try {
     if (client.isOpen) client.close(() => {});
   } catch {
@@ -270,6 +321,10 @@ app.on("window-all-closed", () => {
 // ---- IPC ----
 
 ipcMain.handle("get-sensors", () => sensors);
+
+ipcMain.handle("get-sensor-averages", () =>
+  Object.fromEntries(recentAverages)
+);
 
 ipcMain.handle("get-settings", () => settings);
 
@@ -320,6 +375,31 @@ ipcMain.handle("database-get-status", (_event, { token }) => {
 ipcMain.handle("database-get-logging-status", (_event, { token }) => {
   if (!requireAuth(token)) return { ok: false, error: "Unauthorized" };
   return { ok: true, ...databaseManager.getLoggingStatus() };
+});
+
+ipcMain.handle("export-unlock", (_event, { password }) => {
+  const now = Date.now();
+  if (now < exportLockedUntil) {
+    const seconds = Math.ceil((exportLockedUntil - now) / 1000);
+    return { ok: false, error: `Too many attempts. Try again in ${seconds}s.` };
+  }
+  if (typeof password === "string" && verifyCredentials(adminAuth.username, password)) {
+    exportFailures = 0;
+    const token = crypto.randomBytes(24).toString("hex");
+    exportTokens.add(token);
+    return { ok: true, token };
+  }
+  exportFailures += 1;
+  if (exportFailures >= 5) {
+    exportFailures = 0;
+    exportLockedUntil = now + 30000;
+  }
+  return { ok: false, error: "Incorrect password" };
+});
+
+ipcMain.handle("export-lock", (_event, { token }) => {
+  exportTokens.delete(token);
+  return { ok: true };
 });
 
 ipcMain.handle("admin-login", (_event, { username, password }) => {
@@ -482,7 +562,8 @@ function uniqueWorksheetName(label, usedNames) {
   return name;
 }
 
-ipcMain.handle("export-sensor-log", async (_event, { sensorId, start, end }) => {
+ipcMain.handle("export-sensor-log", async (_event, { sensorId, start, end, token }) => {
+  if (!requireExportAuth(token)) return { ok: false, error: "Password required to export data." };
   const sensor = sensors.find((item) => item.id === sensorId);
   if (!sensor) return { ok: false, error: "Sensor not found" };
   const { startTime, endTime, rangeLabel } = resolveRange(start, end);
@@ -513,7 +594,8 @@ ipcMain.handle("export-sensor-log", async (_event, { sensorId, start, end }) => 
   }
 });
 
-ipcMain.handle("export-all-logs", async (_event, { start, end }) => {
+ipcMain.handle("export-all-logs", async (_event, { start, end, token }) => {
+  if (!requireExportAuth(token)) return { ok: false, error: "Password required to export data." };
   if (sensors.length === 0) return { ok: false, error: "No sensors configured" };
   const { startTime, endTime, rangeLabel } = resolveRange(start, end);
   if (!Number.isFinite(startTime) || !Number.isFinite(endTime) || startTime > endTime) {

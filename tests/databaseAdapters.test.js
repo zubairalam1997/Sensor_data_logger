@@ -154,15 +154,16 @@ test("MySQL adapter writes UTC timestamps and binds batch values", async () => {
   assert.equal(poolOptions.timezone, "Z");
   assert.match(queries[0].sql, /AUTO_INCREMENT/);
   assert.match(queries[1].sql, /information_schema\.statistics/);
-  assert.equal(queries[2].values[2], "2026-12-28 05:30:00.000");
-  assert.equal(queries[2].values[3], 21.75);
-  assert.match(queries[2].sql, /ON DUPLICATE KEY UPDATE/);
-  assert.deepEqual(queries[3].values, [
+  assert.match(queries[2].sql, /sensor_averages/);
+  assert.equal(queries[3].values[2], "2026-12-28 05:30:00.000");
+  assert.equal(queries[3].values[3], 21.75);
+  assert.match(queries[3].sql, /ON DUPLICATE KEY UPDATE/);
+  assert.deepEqual(queries[4].values, [
     reading.sensorId,
     "2026-12-28 05:30:00.000",
     "2026-12-28 05:30:00.000",
   ]);
-  assert.match(queries[3].sql, /reading_id AS readingId/);
+  assert.match(queries[4].sql, /reading_id AS readingId/);
   await adapter.disconnect();
   assert.equal(adapter.getConnectionStatus().connected, false);
 });

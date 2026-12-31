@@ -6,7 +6,23 @@
 <link rel="stylesheet" href="style.css" />
 <link rel="stylesheet" href="export.css" />
 </head>
-<body class="export-page">
+<body class="export-page locked">
+  <div class="export-lock" id="exportLock" role="dialog" aria-modal="true" aria-labelledby="lockTitle">
+    <form class="export-lock-card" id="lockForm">
+      <h2 id="lockTitle">Password required</h2>
+      <p>Enter the admin password to download Excel exports.</p>
+      <div class="field">
+        <label for="lockPassword">Password</label>
+        <input id="lockPassword" type="password" autocomplete="current-password" required />
+      </div>
+      <div class="export-status" id="lockStatus" role="alert"></div>
+      <div class="export-lock-actions">
+        <button type="button" class="secondary" id="lockCancel">Cancel</button>
+        <button type="submit" class="export-btn">Unlock</button>
+      </div>
+    </form>
+  </div>
+
   <header class="app-header export-header">
     <div class="export-brand">
       <span class="export-header-icon" aria-hidden="true">↓</span>

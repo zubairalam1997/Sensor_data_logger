@@ -81,6 +81,18 @@ class MySqlAdapter {
          ON sensor_readings(sensor_id, timestamp);`
       );
     }
+    await this.pool.query(`
+      CREATE TABLE IF NOT EXISTS sensor_averages (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+        average_id CHAR(36) NOT NULL UNIQUE,
+        sensor_id VARCHAR(255) NOT NULL,
+        window_start DATETIME(3) NOT NULL,
+        window_end DATETIME(3) NOT NULL,
+        average_value DOUBLE NOT NULL,
+        sample_count INT NOT NULL,
+        INDEX IX_sensor_averages_sensor_window (sensor_id, window_end)
+      ) ENGINE=InnoDB;
+    `);
   }
 
   async insertSensorReadingsBatch(readings) {
@@ -98,6 +110,26 @@ class MySqlAdapter {
          VALUES ${placeholders.join(",")}
          ON DUPLICATE KEY UPDATE reading_id = sensor_readings.reading_id;`,
         values
+      );
+    }
+  }
+
+  async insertSensorAveragesBatch(averages) {
+    if (!this.pool) throw new Error("Database pool is not connected.");
+    for (const item of averages) {
+      await this.pool.query(
+        `INSERT INTO sensor_averages
+           (average_id, sensor_id, window_start, window_end, average_value, sample_count)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE average_id = sensor_averages.average_id;`,
+        [
+          item.id,
+          item.sensorId,
+          toUtcDateTime(item.windowStart),
+          toUtcDateTime(item.windowEnd),
+          item.value,
+          item.sampleCount,
+        ]
       );
     }
   }

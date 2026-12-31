@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("api", {
   getSensors: () => ipcRenderer.invoke("get-sensors"),
+  getSensorAverages: () => ipcRenderer.invoke("get-sensor-averages"),
   getSettings: () => ipcRenderer.invoke("get-settings"),
   getConnectionStatus: () => ipcRenderer.invoke("get-connection-status"),
   getSensorHistory: (payload) => ipcRenderer.invoke("get-sensor-history", payload),
@@ -9,6 +10,8 @@ contextBridge.exposeInMainWorld("api", {
   reconnect: () => ipcRenderer.invoke("reconnect"),
   exportSensorLog: (payload) => ipcRenderer.invoke("export-sensor-log", payload),
   exportAllLogs: (payload) => ipcRenderer.invoke("export-all-logs", payload),
+  exportUnlock: (password) => ipcRenderer.invoke("export-unlock", { password }),
+  exportLock: (token) => ipcRenderer.invoke("export-lock", { token }),
   openAdminWindow: () => ipcRenderer.invoke("open-admin-window"),
   openExportWindow: () => ipcRenderer.invoke("open-export-window"),
 
@@ -37,6 +40,9 @@ contextBridge.exposeInMainWorld("api", {
 
   onSensorData: (callback) => {
     ipcRenderer.on("sensor-data", (_event, payload) => callback(payload));
+  },
+  onSensorAverage: (callback) => {
+    ipcRenderer.on("sensor-average", (_event, payload) => callback(payload));
   },
   onConnectionStatus: (callback) => {
     ipcRenderer.on("connection-status", (_event, payload) => callback(payload));

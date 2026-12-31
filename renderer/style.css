@@ -245,27 +245,50 @@ main {
   color: #333;
 }
 
+.chart-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+}
+
 .chart-history-controls {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  right: 4px;
+  z-index: 2;
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: center;
   gap: 8px;
-  margin: 4px 0 8px;
 }
 
 .chart-history-controls .field {
   color: #5f6b78;
 }
 
+.chart-history-controls .field {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+}
+
 .chart-history-controls .field input {
-  min-width: 190px;
+  min-width: 0;
+  padding: 3px 6px;
+  font-size: 11px;
+  min-height: 0;
   border-color: #cbd3dc;
   background: #fff;
   color: #263544;
 }
 
 .chart-history-controls button {
-  padding: 7px 10px;
+  padding: 4px 10px;
+  font-size: 12px;
 }
 
 .chart-history-controls .history-live {
@@ -274,7 +297,6 @@ main {
 }
 
 .history-status {
-  flex-basis: 100%;
   min-height: 15px;
   color: #5f6b78;
   font-size: 11px;

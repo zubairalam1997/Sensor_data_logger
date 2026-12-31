@@ -2,6 +2,7 @@ let settings = null;
 let sensors = [];
 const charts = new Map(); // id -> Chart instance
 const liveHistory = new Map();
+const averageHistory = new Map(); // id -> [{ x, y }] 5-minute averages
 const historicalView = new Set();
 const historyRequestVersion = new Map();
 
@@ -63,14 +64,9 @@ function createSensorUI(sensor) {
   card.id = `card-${sensor.id}`;
   card.innerHTML = `
     <h3>${escapeHtml(sensor.label)} (${escapeHtml(sensor.unit || "")})</h3>
-    <div class="chart-history-controls">
-      <label class="field">From date/time<input type="datetime-local" class="history-start" /></label>
-      <label class="field">To date/time<input type="datetime-local" class="history-end" /></label>
-      <button type="button" class="history-load">Load History</button>
-      <button type="button" class="history-live secondary">Show Live</button>
-      <span class="history-status" role="status"></span>
+    <div class="chart-wrap">
+      <canvas id="chart-${sensor.id}"></canvas>
     </div>
-    <canvas id="chart-${sensor.id}"></canvas>
   `;
   chartsGrid.appendChild(card);
 
@@ -87,6 +83,17 @@ function createSensorUI(sensor) {
           borderWidth: 1.6,
           pointRadius: 0,
           tension: 0.15,
+          spanGaps: true,
+        },
+        {
+          label: "5-min Average",
+          data: averageHistory.get(sensor.id) || [],
+          borderColor: "#e8590c",
+          backgroundColor: "#e8590c",
+          borderWidth: 2,
+          borderDash: [6, 4],
+          pointRadius: 3,
+          tension: 0,
           spanGaps: true,
         },
       ],
@@ -113,7 +120,7 @@ function createSensorUI(sensor) {
         },
       },
       plugins: {
-        legend: { display: false },
+        legend: { display: true, position: "bottom", labels: { boxWidth: 18, font: { size: 11 } } },
         tooltip: {
           callbacks: {
             title: (items) =>
@@ -131,85 +138,8 @@ function createSensorUI(sensor) {
   });
   charts.set(sensor.id, chart);
   liveHistory.set(sensor.id, []);
+  if (!averageHistory.has(sensor.id)) averageHistory.set(sensor.id, []);
 
-  const startInput = card.querySelector(".history-start");
-  const endInput = card.querySelector(".history-end");
-  const loadButton = card.querySelector(".history-load");
-  const liveButton = card.querySelector(".history-live");
-  const status = card.querySelector(".history-status");
-  const now = new Date();
-  startInput.value = formatDateTimeLocal(new Date(now.getTime() - 24 * 60 * 60 * 1000));
-  endInput.value = formatDateTimeLocal(now);
-
-  const invalidateHistoryRequest = () => {
-    historyRequestVersion.set(sensor.id, (historyRequestVersion.get(sensor.id) || 0) + 1);
-    status.classList.remove("error");
-    status.textContent = historicalView.has(sensor.id)
-      ? "Displayed history is unchanged; load to apply the selected range."
-      : "";
-  };
-  startInput.addEventListener("input", invalidateHistoryRequest);
-  endInput.addEventListener("input", invalidateHistoryRequest);
-  liveButton.addEventListener("click", () => {
-    historyRequestVersion.set(sensor.id, (historyRequestVersion.get(sensor.id) || 0) + 1);
-    historicalView.delete(sensor.id);
-    chart.data.datasets[0].data = liveHistory.get(sensor.id) || [];
-    status.classList.remove("error");
-    status.textContent = "";
-    chart.update("none");
-  });
-  loadButton.addEventListener("click", async () => {
-    const start = new Date(startInput.value);
-    const end = new Date(endInput.value);
-    if (
-      !startInput.value ||
-      !endInput.value ||
-      !Number.isFinite(start.getTime()) ||
-      !Number.isFinite(end.getTime()) ||
-      start > end
-    ) {
-      status.textContent = "Select a valid start and end date/time.";
-      status.classList.add("error");
-      return;
-    }
-
-    const requestVersion = (historyRequestVersion.get(sensor.id) || 0) + 1;
-    historyRequestVersion.set(sensor.id, requestVersion);
-    loadButton.disabled = true;
-    status.classList.remove("error");
-    status.textContent = "Loading historical readings...";
-    try {
-      const result = await window.api.getSensorHistory({
-        sensorId: sensor.id,
-        start: start.toISOString(),
-        end: end.toISOString(),
-      });
-      if (historyRequestVersion.get(sensor.id) !== requestVersion) return;
-      if (!result.ok) {
-        status.textContent = result.error;
-        status.classList.add("error");
-        return;
-      }
-      chart.data.datasets[0].data = result.readings.map((row) => ({
-        x: new Date(row.timestamp).getTime(),
-        y: row.value,
-        readingId: row.readingId || row.reading_id,
-      }));
-      chart.data.datasets[0].data.sort((left, right) => left.x - right.x);
-      historicalView.add(sensor.id);
-      status.textContent = result.readings.length
-        ? `${result.readings.length} reading(s) loaded.`
-        : "No readings in this date range.";
-      chart.update("none");
-    } catch (error) {
-      if (historyRequestVersion.get(sensor.id) === requestVersion) {
-        status.textContent = `Unable to load history: ${error.message || "Unexpected error"}`;
-        status.classList.add("error");
-      }
-    } finally {
-      loadButton.disabled = false;
-    }
-  });
   renderEmptyState();
 }
 
@@ -222,6 +152,7 @@ function removeSensorUI(id) {
     charts.delete(id);
   }
   liveHistory.delete(id);
+  averageHistory.delete(id);
   historicalView.delete(id);
   historyRequestVersion.delete(id);
   renderEmptyState();
@@ -274,6 +205,18 @@ function handleSensorData({ id, value, timestamp, error }) {
   }
 }
 
+function handleSensorAverage({ id, value, timestamp }) {
+  const points = averageHistory.get(id) || [];
+  points.push({ x: timestamp, y: value });
+  if (points.length > 288) points.shift();
+  averageHistory.set(id, points);
+  const chart = charts.get(id);
+  if (chart) {
+    chart.data.datasets[1].data = points;
+    chart.update("none");
+  }
+}
+
 function handleConnectionStatus({ connected, error, port }) {
   connectionStatus.classList.toggle("connected", !!connected);
   connectionText.textContent = connected
@@ -314,11 +257,14 @@ function handleConnectionStatus({ connected, error, port }) {
 async function init() {
   settings = await window.api.getSettings();
   sensors = await window.api.getSensors();
+  const savedAverages = (await window.api.getSensorAverages?.()) || {};
+  for (const [id, points] of Object.entries(savedAverages)) averageHistory.set(id, points);
 
   for (const sensor of sensors) createSensorUI(sensor);
   renderEmptyState();
 
   window.api.onSensorData(handleSensorData);
+  window.api.onSensorAverage(handleSensorAverage);
   window.api.onConnectionStatus(handleConnectionStatus);
   window.api.onSensorsUpdated(syncSensors);
   handleConnectionStatus(await window.api.getConnectionStatus());

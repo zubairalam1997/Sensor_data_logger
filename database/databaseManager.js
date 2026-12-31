@@ -1,4 +1,5 @@
 const fs = require("fs");
+const crypto = require("crypto");
 const path = require("path");
 const SqlServerAdapter = require("./adapters/sqlServer");
 const PostgresAdapter = require("./adapters/postgres");
@@ -16,6 +17,7 @@ const MAX_PENDING_READINGS = 2000;
 const WRITE_BATCH_SIZE = 100;
 const RECONNECT_INTERVAL_MS = 15000;
 const FLUSH_INTERVAL_MS = 2000;
+const MAX_PENDING_AVERAGES = 1000;
 
 class DatabaseManager {
   constructor({ configPath, safeStorage, onStatus = () => {}, adapters = {} }) {
@@ -47,6 +49,8 @@ class DatabaseManager {
       lastError: null,
       loggingStatus: "Database not configured; readings are not being stored.",
     };
+    this.pendingAverages = [];
+    this.averageWriting = false;
     this.logger = new DatabaseLogger(this, {
       maxPendingReadings: MAX_PENDING_READINGS,
       batchSize: WRITE_BATCH_SIZE,
@@ -171,7 +175,10 @@ class DatabaseManager {
         this._restoreConnection();
       }
     }, RECONNECT_INTERVAL_MS);
-    this.flushTimer = setInterval(() => this.logger.flush(), FLUSH_INTERVAL_MS);
+    this.flushTimer = setInterval(() => {
+      this.logger.flush();
+      this.flushAverages();
+    }, FLUSH_INTERVAL_MS);
     this.retryTimer.unref?.();
     this.flushTimer.unref?.();
 
@@ -373,6 +380,48 @@ class DatabaseManager {
       return;
     }
     this.logger.enqueue(readings, targetConfig);
+  }
+
+  // 5-minute averages: queued in memory and written to sensor_averages.
+  // A failed write keeps the rows queued and is retried on the next flush.
+  logAverages(averages) {
+    if (!Array.isArray(averages) || averages.length === 0) return;
+    for (const item of averages) {
+      this.pendingAverages.push({
+        id: crypto.randomUUID(),
+        sensorId: item.sensorId,
+        windowStart: new Date(item.windowStart),
+        windowEnd: new Date(item.windowEnd),
+        value: item.value,
+        sampleCount: item.sampleCount,
+      });
+    }
+    if (this.pendingAverages.length > MAX_PENDING_AVERAGES) {
+      this.pendingAverages.splice(0, this.pendingAverages.length - MAX_PENDING_AVERAGES);
+    }
+    this.flushAverages();
+  }
+
+  async flushAverages() {
+    const active = this.active;
+    if (
+      this.averageWriting ||
+      !active ||
+      this.manualDisconnect ||
+      !this.pendingAverages.length ||
+      typeof active.adapter.insertSensorAveragesBatch !== "function"
+    ) return;
+    this.averageWriting = true;
+    const batch = this.pendingAverages.slice(0, WRITE_BATCH_SIZE);
+    try {
+      await active.adapter.insertSensorAveragesBatch(batch);
+      this.pendingAverages.splice(0, batch.length);
+    } catch (error) {
+      this.status.lastError = `Average write failed: ${safeDatabaseError(error)}`;
+    } finally {
+      this.averageWriting = false;
+    }
+    if (this.pendingAverages.length && this.active === active) this.flushAverages();
   }
 
   async getSensorReadings(sensorId, start, end) {

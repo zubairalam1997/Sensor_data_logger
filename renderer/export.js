@@ -1,4 +1,5 @@
 let sensors = [];
+let exportToken = null;
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (character) => {
@@ -64,7 +65,7 @@ function renderSensors() {
       button.disabled = true;
       button.setAttribute("aria-busy", "true");
       try {
-        const result = await window.api.exportSensorLog({ sensorId: sensor.id, ...range });
+        const result = await window.api.exportSensorLog({ sensorId: sensor.id, ...range, token: exportToken });
         if (result.ok) {
           statusEl.textContent = `Export complete — ${result.count} raw row(s) saved`;
           statusEl.className = "export-status success";
@@ -84,7 +85,34 @@ function renderSensors() {
   }
 }
 
+function setupLock() {
+  const form = document.getElementById("lockForm");
+  const input = document.getElementById("lockPassword");
+  const status = document.getElementById("lockStatus");
+  input.focus();
+  document.getElementById("lockCancel").addEventListener("click", () => window.close());
+  window.addEventListener("beforeunload", () => {
+    if (exportToken) window.api.exportLock(exportToken);
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    status.textContent = "";
+    const result = await window.api.exportUnlock(input.value);
+    if (result.ok) {
+      exportToken = result.token;
+      input.value = "";
+      document.body.classList.remove("locked");
+      document.getElementById("exportLock").remove();
+    } else {
+      status.textContent = result.error;
+      status.className = "export-status error";
+      input.select();
+    }
+  });
+}
+
 async function init() {
+  setupLock();
   try {
     sensors = await window.api.getSensors();
     renderSensors();
@@ -115,7 +143,7 @@ async function init() {
     allButton.disabled = true;
     allButton.setAttribute("aria-busy", "true");
     try {
-      const result = await window.api.exportAllLogs(range);
+      const result = await window.api.exportAllLogs({ ...range, token: exportToken });
       if (result.ok) {
         statusEl.textContent =
           `Export complete — ${result.count} raw row(s) across ${result.sensors} sensor(s) saved`;

@@ -73,7 +73,48 @@ class SqlServerAdapter {
         CREATE INDEX IX_sensor_readings_sensor_timestamp
           ON dbo.sensor_readings(sensor_id, [timestamp]);
       END;
+      IF OBJECT_ID(N'dbo.sensor_averages', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.sensor_averages (
+          id BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+          average_id UNIQUEIDENTIFIER NOT NULL UNIQUE,
+          sensor_id NVARCHAR(255) NOT NULL,
+          window_start DATETIME2(3) NOT NULL,
+          window_end DATETIME2(3) NOT NULL,
+          average_value FLOAT(53) NOT NULL,
+          sample_count INT NOT NULL
+        );
+        CREATE INDEX IX_sensor_averages_sensor_window
+          ON dbo.sensor_averages(sensor_id, window_end);
+      END;
     `);
+  }
+
+  async insertSensorAveragesBatch(averages) {
+    if (!this.pool) throw new Error("Database pool is not connected.");
+    const transaction = new this.driver.Transaction(this.pool);
+    await transaction.begin();
+    try {
+      for (const item of averages) {
+        const request = new this.driver.Request(transaction);
+        request.input("averageId", this.driver.UniqueIdentifier, item.id);
+        request.input("sensorId", this.driver.NVarChar(255), item.sensorId);
+        request.input("windowStart", this.driver.DateTime2(3), item.windowStart);
+        request.input("windowEnd", this.driver.DateTime2(3), item.windowEnd);
+        request.input("value", this.driver.Float, item.value);
+        request.input("sampleCount", this.driver.Int, item.sampleCount);
+        await request.query(`
+          IF NOT EXISTS (SELECT 1 FROM dbo.sensor_averages WHERE average_id = @averageId)
+            INSERT INTO dbo.sensor_averages
+              (average_id, sensor_id, window_start, window_end, average_value, sample_count)
+            VALUES (@averageId, @sensorId, @windowStart, @windowEnd, @value, @sampleCount);
+        `);
+      }
+      await transaction.commit();
+    } catch (error) {
+      await transaction.rollback();
+      throw error;
+    }
   }
 
   async insertSensorReadingsBatch(readings) {
